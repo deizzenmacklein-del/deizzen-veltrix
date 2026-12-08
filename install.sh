@@ -4,10 +4,8 @@ set -Eeuo pipefail
 
 # ============================================================
 # DEIZZEN VELTRIX - STAGE 1 INSTALLER
-# Ubuntu / Debian
 # ============================================================
 
-APP_NAME="DEIZZEN VELTRIX"
 APP_VERSION="1.0-stage1"
 APP_FILE="DEIZZEN_VELTRIX_STAGE1.py"
 
@@ -19,56 +17,34 @@ REPO_URL="https://raw.githubusercontent.com/deizzenmacklein-del/deizzen-veltrix/
 
 TEMP_FILE=""
 
-info() {
-    echo "[VELTRIX] $*"
-}
-
-success() {
-    echo "[SUCCESS] $*"
-}
-
-warn() {
-    echo "[WARNING] $*" >&2
-}
-
-error() {
-    echo "[ERROR] $*" >&2
-    exit 1
-}
+info() { echo "[VELTRIX] $*"; }
+success() { echo "[SUCCESS] $*"; }
+warn() { echo "[WARNING] $*" >&2; }
+error() { echo "[ERROR] $*" >&2; exit 1; }
 
 cleanup() {
     if [[ -n "${TEMP_FILE:-}" && -f "$TEMP_FILE" ]]; then
         rm -f "$TEMP_FILE"
     fi
 }
-
 trap cleanup EXIT
 
-# 1. ROOT PERMISSION
+# 1. ROOT CHECK
 
-if [[ "$EUID" -ne 0 ]]; then
-    error "Run this installer with sudo."
-fi
+[[ "$EUID" -eq 0 ]] || error "Run using sudo."
 
 # 2. OPERATING SYSTEM
 
-if [[ ! -r /etc/os-release ]]; then
-    error "Cannot identify operating system."
-fi
+[[ -r /etc/os-release ]] || error "Cannot identify operating system."
 
 . /etc/os-release
 
 case "${ID:-}" in
-    ubuntu|debian)
-        info "Detected ${PRETTY_NAME:-Linux}"
-        ;;
-    *)
-        error "Only Ubuntu and Debian are supported."
-        ;;
+    ubuntu|debian) info "Detected ${PRETTY_NAME:-Linux}" ;;
+    *) error "Ubuntu or Debian is required." ;;
 esac
 
-command -v apt-get >/dev/null 2>&1 \
-    || error "APT package manager not found."
+command -v apt-get >/dev/null 2>&1 || error "APT not found."
 
 # 3. DEPENDENCIES
 
@@ -80,85 +56,65 @@ apt-get update
 info "Installing dependencies..."
 
 apt-get install -y --no-install-recommends \
-    python3 \
-    curl \
-    ca-certificates \
-    passwd \
-    procps \
-    iproute2 \
-    systemd \
-    cron \
-    iptables \
-    ufw \
-    vnstat \
-    openssl \
-    qrencode
+    python3 curl ca-certificates passwd procps \
+    iproute2 systemd cron iptables ufw vnstat \
+    openssl qrencode
 
-command -v python3 >/dev/null 2>&1 \
-    || error "Python 3 installation failed."
+command -v python3 >/dev/null 2>&1 || error "Python 3 missing."
 
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,8) else 1)' \
-    || error "Python 3.8 or newer is required."
+    || error "Python 3.8 or newer required."
 
 success "Dependencies installed."
 
 # 4. DIRECTORIES
-
-info "Preparing directories..."
 
 install -d -o root -g root -m 0755 "$INSTALL_DIR"
 install -d -o root -g root -m 0700 /etc/veltrix
 install -d -o root -g root -m 0700 /etc/veltrix/certs
 install -d -o root -g root -m 0700 /var/backups/veltrix
 
-# 5. DOWNLOAD NEW APPLICATION
+# 5. DOWNLOAD
 
 info "Downloading ${APP_FILE}..."
 
-TEMP_FILE="$(mktemp "${INSTALL_DIR}/.veltrix.XXXXXX")"
+# IMPORTANT: Keep the .py extension for py_compile.
+TEMP_FILE="$(mktemp "${INSTALL_DIR}/.veltrix.XXXXXX.py")"
 
 curl --fail --location --silent --show-error \
-    --retry 3 \
-    --retry-delay 2 \
-    --connect-timeout 20 \
+    --retry 3 --retry-delay 2 --connect-timeout 20 \
     "${REPO_URL}/${APP_FILE}" \
     -o "$TEMP_FILE"
 
-[[ -s "$TEMP_FILE" ]] \
-    || error "Downloaded application is empty."
+[[ -s "$TEMP_FILE" ]] || error "Download failed or file is empty."
 
 success "Download completed."
 
-# 6. PYTHON SYNTAX VALIDATION
+# 6. PYTHON SYNTAX CHECK
 
 info "Checking Python syntax..."
 
 python3 -m py_compile "$TEMP_FILE" \
-    || error "Python syntax check failed. Installation stopped."
+    || error "Python syntax validation failed."
 
 success "Python syntax is valid."
 
-# 7. VERSION VALIDATION
+# 7. VERSION CHECK
 
 info "Checking application version..."
 
 VERSION_OUTPUT="$(python3 "$TEMP_FILE" --version 2>&1)" \
     || error "Application version check failed."
 
-if [[ "$VERSION_OUTPUT" != *"$APP_VERSION"* ]]; then
-    error "Wrong application version: $VERSION_OUTPUT"
-fi
+[[ "$VERSION_OUTPUT" == *"$APP_VERSION"* ]] \
+    || error "Wrong application version: $VERSION_OUTPUT"
 
 success "$VERSION_OUTPUT"
 
-# 8. BACKUP PREVIOUS INSTALLATION
+# 8. BACKUP EXISTING APPLICATION
 
 if [[ -f "$APP_PATH" ]]; then
-    BACKUP="${APP_PATH}.previous"
-
-    cp -a "$APP_PATH" "${BACKUP}.tmp"
-    mv -f "${BACKUP}.tmp" "$BACKUP"
-
+    cp -a "$APP_PATH" "${APP_PATH}.previous"
     success "Previous application backed up."
 fi
 
@@ -166,13 +122,10 @@ fi
 
 info "Installing application..."
 
-install -o root -g root -m 0750 \
-    "$TEMP_FILE" "$APP_PATH"
+install -o root -g root -m 0750 "$TEMP_FILE" "$APP_PATH"
 
 rm -f "$TEMP_FILE"
 TEMP_FILE=""
-
-rm -rf "${INSTALL_DIR}/__pycache__"
 
 success "Application installed."
 
@@ -194,11 +147,10 @@ if [[ ! -f "$APP" ]]; then
 fi
 
 if [[ "$EUID" -ne 0 ]]; then
-    if ! command -v sudo >/dev/null 2>&1; then
+    command -v sudo >/dev/null 2>&1 || {
         echo "Sudo is required."
         exit 1
-    fi
-
+    }
     exec sudo python3 "$APP" "$@"
 fi
 
@@ -226,39 +178,32 @@ fi
 
 info "Verifying installed application..."
 
-[[ -s "$APP_PATH" ]] \
-    || error "Application file is missing."
-
 python3 -m py_compile "$APP_PATH" \
-    || error "Installed application syntax check failed."
+    || error "Installed Python syntax check failed."
 
 FINAL_VERSION="$(python3 "$APP_PATH" --version 2>&1)" \
-    || error "Installed application cannot report its version."
+    || error "Installed application version check failed."
 
 [[ "$FINAL_VERSION" == *"$APP_VERSION"* ]] \
-    || error "Installed version mismatch."
+    || error "Installed application version mismatch."
 
-[[ -x "$BIN_FILE" ]] \
-    || error "Dashboard launcher is missing."
+[[ -x "$BIN_FILE" ]] || error "Dashboard launcher missing."
 
 rm -rf "${INSTALL_DIR}/__pycache__"
 
-# 13. INSTALLATION SUMMARY
+# 13. SUCCESS
 
 echo
-echo "======================================================"
-echo "       DEIZZEN VELTRIX INSTALLATION COMPLETE"
-echo "======================================================"
+echo "=================================================="
+echo "       DEIZZEN VELTRIX INSTALLED"
+echo "=================================================="
 echo
-echo "Application : $APP_PATH"
-echo "Version     : $FINAL_VERSION"
-echo "Launcher    : $BIN_FILE"
-echo "Backup      : Preserved"
+echo "Version: $FINAL_VERSION"
 echo
 echo "OPEN YOUR DASHBOARD:"
 echo
 echo "    veltrix"
 echo
-echo "======================================================"
+echo "=================================================="
 
 success "Installation verification passed."
